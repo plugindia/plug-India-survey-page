@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1c8a52">
+<title>Station survey</title>
+<style>
+:root{--bg:#f1f4f2;--ink:#13261f;--mut:#5d6f67;--card:#fff;--line:#d5ddd8;--g:#1c8a52}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1a16;--ink:#e8f0ec;--mut:#93a69c;--card:#17261f;--line:#2a3d34}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif}
+main{max-width:640px;margin:0 auto;padding:16px 14px 60px}
+h1{font-size:1.5rem;margin:0 0 4px}h2{font-size:1.05rem;margin:22px 0 8px}
+.mut{color:var(--mut);font-size:.9rem}
+label{display:block;margin:10px 0 4px;font-weight:600;font-size:.92rem}
+input[type=text],input[type=tel],input[type=number],select,textarea{width:100%;font:inherit;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
+.row{display:flex;gap:8px}.row>*{flex:1}
+.chk{display:flex;flex-wrap:wrap;gap:8px}
+.chk label{display:flex;align-items:center;gap:6px;margin:0;font-weight:400;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:7px 12px}
+.plug{display:none;margin-top:6px}.plug.on{display:block}
+button{font:inherit;padding:11px 16px;border-radius:10px;border:0;background:var(--g);color:#fff;font-weight:600;cursor:pointer}
+button.alt{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
+.rec{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:8px;display:flex;justify-content:space-between;gap:8px;align-items:center}
+#msg{min-height:1.4em;color:var(--g);font-weight:600}
+</style>
+</head>
+<body>
+<main>
+<h1>Station survey</h1>
+<p class="mut">Fill this in at each station. Saved on this phone. Export when you are done.</p>
+
+<h2>Station</h2>
+<label for="name">Station name</label><input type="text" id="name">
+<div class="row"><div><label for="kind">Kind</label><select id="kind"><option value="charging">Charging</option><option value="swap">Battery swap</option></select></div>
+<div><label for="access">Who can use it</label><select id="access"><option>Public</option><option>Customers only</option><option>Private / fleet</option></select></div></div>
+<label for="operator">Operator / brand</label><input type="text" id="operator">
+<label for="address">Address or landmark</label><input type="text" id="address">
+<div class="row"><div><label for="city">City</label><input type="text" id="city" value="Bhubaneswar"></div><div><label for="state">State</label><input type="text" id="state" value="Odisha"></div></div>
+
+<h2>Location</h2>
+<p class="mut">Stand next to the charger, then tap the button.</p>
+<button type="button" class="alt" id="gps">Use my location</button>
+<div class="row"><div><label for="lat">Latitude</label><input type="text" id="lat" inputmode="decimal"></div><div><label for="lng">Longitude</label><input type="text" id="lng" inputmode="decimal"></div></div>
+<p class="mut" id="acc"></p>
+
+<h2>Vehicles and plugs</h2>
+<div class="chk" id="veh"></div>
+<label>Plug types (tick, then add the kW)</label>
+<div class="chk" id="plugs"></div><div id="plugkw"></div>
+<label for="count">Number of chargers or swap slots</label><input type="number" id="count" inputmode="numeric" min="0">
+
+<h2>Details</h2>
+<label for="hours">Opening hours</label><input type="text" id="hours" placeholder="e.g. 24 hours, or 6am to 10pm">
+<label for="price">Price</label><input type="text" id="price" placeholder="e.g. 18/kWh, or 60 per swap">
+<label>How to pay</label><div class="chk" id="pay"></div>
+<label for="owner">Owner or manager name</label><input type="text" id="owner">
+<label for="phone">Phone (only if they agree to share)</label><input type="tel" id="phone">
+<label for="working">Was it working today?</label>
+<select id="working"><option>Yes</option><option>No</option><option>Could not check</option></select>
+<label for="notes">Notes</label><textarea id="notes" rows="3"></textarea>
+<p class="mut">Remember to take photos: entrance, chargers, plug close-up, price board.</p>
+
+<div class="bar"><button type="button" id="save">Save station</button><button type="button" class="alt" id="clear">Clear form</button></div>
+<p id="msg" role="status"></p>
+
+<h2>Saved on this phone (<span id="n">0</span>)</h2>
+<div id="recs"></div>
+<div class="bar"><button type="button" id="csv">Export CSV</button><button type="button" class="alt" id="json">Backup JSON</button></div>
+<p class="mut">Open the CSV in the data script with <code>--gov survey.csv</code>.</p>
+</main>
+<script>
+var VEH=["Car","Two-wheeler","Three-wheeler"],PLUGS=["CCS2","CHAdeMO","Type 2","LECCS","Ather","Bharat DC001","Bharat AC001","Battery swap","Other"],PAY=["App","Card","Cash","UPI"];
+var KEY="ev-survey-v1",recs=[];
+function $(i){return document.getElementById(i)}
+function chips(id,list,cb){$(id).innerHTML=list.map(function(x){return '<label><input type="checkbox" value="'+x+'">'+x+'</label>'}).join("");
+  if(cb)$(id).onchange=cb}
+chips("veh",VEH);chips("pay",PAY);
+chips("plugs",PLUGS,function(){
+  var on=ticked("plugs"),h="";
+  on.forEach(function(p){var old=document.querySelector('[data-kw="'+p+'"]');var v=old?old.value:"";
+    h+='<div class="plug on"><label>'+p+' power (kW)</label><input type="number" step="0.1" inputmode="decimal" data-kw="'+p+'" value="'+v+'"></div>'});
+  $("plugkw").innerHTML=h});
+function ticked(id){return Array.prototype.map.call($(id).querySelectorAll("input:checked"),function(i){return i.value})}
+function load(){try{recs=JSON.parse(localStorage.getItem(KEY)||"[]")}catch(e){recs=[]}}
+function store(){try{localStorage.setItem(KEY,JSON.stringify(recs))}catch(e){$("msg").textContent="Could not save on this phone. Export now."}}
+function render(){$("n").textContent=recs.length;
+  $("recs").innerHTML=recs.map(function(r,i){return '<div class="rec"><span><b>'+esc(r.name||"(no name)")+'</b><br><span class="mut">'+esc(r.verified)+' · '+esc(r.kind)+'</span></span><button class="alt" data-d="'+i+'">Delete</button></div>'}).join("");
+  document.querySelectorAll("[data-d]").forEach(function(b){b.onclick=function(){if(confirm("Delete this record?")){recs.splice(+b.dataset.d,1);store();render()}}})}
+function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
+$("gps").onclick=function(){
+  if(!navigator.geolocation){$("acc").textContent="Location not available. Type it in.";return}
+  $("acc").textContent="Finding location…";
+  navigator.geolocation.getCurrentPosition(function(p){$("lat").value=p.coords.latitude.toFixed(6);$("lng").value=p.coords.longitude.toFixed(6);
+    $("acc").textContent="Accuracy about "+Math.round(p.coords.accuracy)+" m. Wait outside if it is above 30 m, then tap again."},
+    function(){$("acc").textContent="Location blocked. Allow it in browser settings, or type it in."},{enableHighAccuracy:true,timeout:20000})};
+var FIELDS=["name","kind","access","operator","address","city","state","lat","lng","count","hours","price","owner","phone","working","notes"];
+$("save").onclick=function(){
+  var r={};FIELDS.forEach(function(f){r[f]=$(f).value.trim()});
+  if(!r.name||!r.lat||!r.lng){$("msg").textContent="Add a name and tap Use my location first.";return}
+  r.vehicles=ticked("veh");r.pay=ticked("pay");
+  r.plugs=ticked("plugs").map(function(p){var e=document.querySelector('[data-kw="'+p+'"]');return{type:p,kw:e?e.value:""}});
+  if(!r.plugs.length){$("msg").textContent="Tick at least one plug type.";return}
+  r.verified=new Date().toISOString().slice(0,10);
+  recs.push(r);store();render();$("msg").textContent="Saved. Ready for the next station.";clearForm()};
+function clearForm(){["name","operator","address","lat","lng","count","hours","price","owner","phone","notes"].forEach(function(f){$(f).value=""});
+  document.querySelectorAll("input[type=checkbox]").forEach(function(c){c.checked=false});$("plugkw").innerHTML="";$("acc").textContent="";window.scrollTo(0,0)}
+$("clear").onclick=function(){$("msg").textContent="";clearForm()};
+function q(v){v=String(v==null?"":v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}
+function download(name,text,type){var a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type:type}));a.download=name;document.body.appendChild(a);a.click();a.remove()}
+$("csv").onclick=function(){
+  var head=["Station Name","Address","City","State","Latitude","Longitude","Operator","Charger Rating (kW)","Connector Type","Price","Verified On","Kind","Vehicles","Access","Hours","Owner","Phone","Working Today","Chargers","Payment","Notes"];
+  var rows=[head.join(",")];
+  recs.forEach(function(r){r.plugs.forEach(function(p){
+    rows.push([r.name,r.address,r.city,r.state,r.lat,r.lng,r.operator,p.kw,p.type,r.price,r.verified,r.kind,r.vehicles.join("|"),r.access,r.hours,r.owner,r.phone,r.working,r.count,r.pay.join("|"),r.notes].map(q).join(","))})});
+  download("survey.csv","\ufeff"+rows.join("\n"),"text/csv")};
+$("json").onclick=function(){download("survey-backup.json",JSON.stringify(recs,null,1),"application/json")};
+load();render();
+</script>
+</body>
+</html>
